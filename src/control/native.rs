@@ -80,16 +80,29 @@ fn launcher(intent: &str, target: &str) -> Result<Command, ControlError> {
     {
         if intent == "focus_window" {
             command = Command::new("powershell.exe");
-            command.env("DESKDIVE_FOCUS", target)
-                .args(["-NoProfile", "-NonInteractive", "-Command",
-                    "if (!(New-Object -ComObject WScript.Shell).AppActivate($env:DESKDIVE_FOCUS)) { exit 1 }"]);
+            command.env("DESKDIVE_FOCUS", target).args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "if (!(New-Object -ComObject WScript.Shell).AppActivate($env:DESKDIVE_FOCUS)) { exit 1 }",
+            ]);
+        } else if intent == "launch_app" {
+            command = Command::new("powershell.exe");
+            command.env("DESKDIVE_APP", target).args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$t = $env:DESKDIVE_APP.Trim(); \
+                 try { Start-Process -FilePath $t -ErrorAction Stop; exit 0 } catch {}; \
+                 $apps = @(Get-StartApps); \
+                 $app = $apps | Where-Object { $_.AppID -ieq $t -or $_.Name -ieq $t } | Select-Object -First 1; \
+                 if (-not $app) { $app = $apps | Where-Object { $_.Name.IndexOf($t, [System.StringComparison]::OrdinalIgnoreCase) -ge 0 } | Select-Object -First 1 }; \
+                 if ($app) { Start-Process -FilePath explorer.exe -ArgumentList ('shell:AppsFolder\\' + $app.AppID); exit 0 }; \
+                 exit 1",
+            ]);
         } else {
             command = Command::new("explorer.exe");
-            if intent == "launch_app" {
-                command.arg(format!("shell:AppsFolder\\{target}"));
-            } else {
-                command.arg(target);
-            }
+            command.arg(target);
         }
     }
     #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
@@ -129,6 +142,24 @@ mod tests {
             assert_eq!(command.as_std().get_program(), program);
             assert_eq!(command.as_std().get_args().collect::<Vec<_>>(), args);
         }
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn windows_launch_app_passes_target_via_env_to_powershell() {
+        let command = launcher("launch_app", "Google Chrome").unwrap();
+        let std_cmd = command.as_std();
+        assert_eq!(std_cmd.get_program(), "powershell.exe");
+        let envs: Vec<_> = std_cmd.get_envs().collect();
+        assert!(envs.contains(&(
+            std::ffi::OsStr::new("DESKDIVE_APP"),
+            Some(std::ffi::OsStr::new("Google Chrome"))
+        )));
+        let args: Vec<_> = std_cmd.get_args().collect();
+        assert!(!args.iter().any(|arg| *arg == "Google Chrome"));
+
+        let url = launcher("open_url", "https://example.org").unwrap();
+        assert_eq!(url.as_std().get_program(), "explorer.exe");
     }
 
     #[test]
