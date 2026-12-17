@@ -96,6 +96,14 @@ fn post(event: &CGEvent) {
     event.post(Tap::HID);
 }
 
+pub(crate) fn hud_pointer() -> Result<Option<(i32, i32)>, DesktopError> {
+    let p = cursor()?;
+    Ok(screens()?
+        .into_iter()
+        .find(|s| s.points.contains(&p))
+        .map(|s| s.to_pixels(p)))
+}
+
 fn cursor() -> Result<CGPoint, DesktopError> {
     let source = CGEventSource::new(Source::CombinedSessionState).map_err(event_error)?;
     Ok(CGEvent::new(source).map_err(event_error)?.location())
@@ -197,9 +205,14 @@ impl Driver for MacDesktop {
 
     fn monitors(&self) -> Result<Vec<MonitorInfo>, DesktopError> {
         let current = screens()?;
-        let monitors = current.iter().map(Screen::info).collect();
-        *self.screens.write().unwrap() = current;
-        self.input.lock().unwrap().moved = None;
+        let monitors: Vec<MonitorInfo> = current.iter().map(Screen::info).collect();
+        let mut guard = self.screens.write().unwrap();
+        let changed = guard.iter().map(Screen::info).ne(monitors.iter().cloned());
+        *guard = current;
+        drop(guard);
+        if changed {
+            self.input.lock().unwrap().moved = None;
+        }
         Ok(monitors)
     }
 
